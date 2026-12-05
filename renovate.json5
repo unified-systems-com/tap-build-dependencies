@@ -1,0 +1,44 @@
+// Repository-level Renovate config, merged over the org preset (org-bots renovate/preset.js;
+// the global config sets requireConfig: "optional", so this file is read).
+//
+// aws-box Q93b (ruled 2026-12-04): this repository's call into tap's reusable release lane
+// follows tap RELEASES, not every tap main commit. The org preset's custom manager tracks the
+// head of tap main (git-refs datasource) for every repository; for a lane that builds and
+// attests a credential-handling distribution, a pin that moves on each unreviewed main commit
+// is the wrong trust anchor. So:
+//
+//   1. The preset's main-tracking dependency is disabled HERE only (the fleet is unchanged).
+//   2. A release-tracking matcher takes its place. It reads ONLY a pin written as
+//      `@<40-hex sha> # vX.Y.Z` and offers newer tap release tags, rewriting both the SHA and
+//      the version comment in one edit. A pin without the version comment is left alone, so
+//      until the first release that carries what this repository needs is written in by hand,
+//      Renovate proposes nothing for this line.
+{
+  packageRules: [
+    {
+      matchManagers: ["custom.regex"],
+      matchDatasources: ["git-refs"],
+      matchDepNames: ["unified-systems-com/tap"],
+      enabled: false,
+    },
+    {
+      matchManagers: ["custom.regex"],
+      matchDatasources: ["github-tags"],
+      matchDepNames: ["unified-systems-com/tap"],
+      groupName: "tap reusable workflows (releases)",
+    },
+  ],
+  customManagers: [
+    {
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      matchStrings: [
+        "uses:\\s*[\"']?unified-systems-com/tap/\\.github/workflows/[^@\\s\"']+\\.ya?ml@(?<currentDigest>[0-9a-f]{40})\\s+#\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)",
+      ],
+      depNameTemplate: "unified-systems-com/tap",
+      packageNameTemplate: "unified-systems-com/tap",
+      datasourceTemplate: "github-tags",
+      versioningTemplate: "semver",
+    },
+  ],
+}
