@@ -34,8 +34,49 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-    uses: unified-systems-com/tap/.github/workflows/plugin-release-sbom.yml@2fa0cdbdceb500519edc9253ceb55e8171ec3860
+    uses: unified-systems-com/tap/.github/workflows/plugin-release-sbom.yml@c11f8d5925c7c509781a313b1a5990ca708f4ee3
     with:
       dist_name: aws-secrets-source
       project_dir: aws_secrets_source
       expected_version: ${{ inputs.expected_version || '' }}
+
+  # Publish exactly what the lane gated and attested as a GitHub release, so the single box can
+  # install it by URL with --require-hashes (aws-box Q92a; tap req-cicd-release-artifacts-4). The
+  # reusable lane stays read-only and exposes the gated wheel's identity; this job alone holds
+  # contents: write, runs only when the whole lane (build, gate AND attest) succeeded, re-checks the
+  # wheel's sha256, refuses unless the tag still points at the commit that was built, and pins the
+  # release to that commit. First-party steps and the runner's `gh` only.
+  publish-release:
+    needs: aws-secrets-source
+    if: needs.aws-secrets-source.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Receive the gated wheel + SBOMs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ needs.aws-secrets-source.outputs.artifact }}
+          path: dist
+      - name: Re-check the wheel and the tag, then publish (fail-closed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          WHEEL: ${{ needs.aws-secrets-source.outputs.wheel }}
+          WHEEL_SHA256: ${{ needs.aws-secrets-source.outputs.wheel_sha256 }}
+        run: |
+          set -euo pipefail
+          [ "${GITHUB_REF_TYPE}" = tag ] || { echo "::error::a release is published only at a tag ref, not ${GITHUB_REF_TYPE}"; exit 1; }
+          [ -n "$WHEEL" ] && [ -n "$WHEEL_SHA256" ] || { echo "::error::the lane exposed no gated wheel"; exit 1; }
+          count="$(find dist -maxdepth 1 -name '*.whl' | wc -l)"
+          [ "$count" -eq 1 ] || { echo "::error::expected exactly 1 wheel, found ${count}"; exit 1; }
+          actual="$(sha256sum "dist/${WHEEL}" | cut -d' ' -f1)"
+          [ "$actual" = "$WHEEL_SHA256" ] || { echo "::error::wheel sha256 ${actual} != gated ${WHEEL_SHA256}"; exit 1; }
+          tagged="$(gh api "repos/${REPO}/commits/${TAG}" --jq .sha)"
+          [ "$tagged" = "$GITHUB_SHA" ] || { echo "::error::tag ${TAG} now points at ${tagged}, not the built ${GITHUB_SHA}"; exit 1; }
+          printf '%s  %s\n' "$WHEEL_SHA256" "$WHEEL" > dist/SHA256SUMS
+          gh release create "$TAG" --repo "$REPO" --verify-tag --target "$GITHUB_SHA" --title "$TAG" \
+            --notes "Wheel, CycloneDX and SPDX SBOMs, and SHA256SUMS for ${TAG}. Verify: gh attestation verify ${WHEEL} --owner ${GITHUB_REPOSITORY_OWNER}" \
+            "dist/${WHEEL}" dist/sbom/*.cdx.json dist/sbom/*.spdx.json dist/SHA256SUMS
