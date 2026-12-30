@@ -34,7 +34,7 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-    uses: unified-systems-com/tap/.github/workflows/plugin-release-sbom.yml@de2744fa5bde3664b98df4a3bad0e9f7e9e8cc8d # v0.6.6
+    uses: unified-systems-com/tap/.github/workflows/plugin-release-sbom.yml@908f84e7dd45f9952ae46c4badc57824d766d345 # v0.9.3
     with:
       dist_name: aws-secrets-source
       project_dir: aws_secrets_source
